@@ -249,9 +249,10 @@ command; wrongly refusing costs a device that no longer answers its name. Only
 a verifier that ran and said no refuses, or another satellite that heard the
 same wake word better and answers it.
 
-The same holds for the command's end. An app that stops answering mid-run
-leaves Home Assistant's own segmenter to find it, because one app going away
-must not leave a command that never ends.
+The same holds for the command's end. An app that goes away mid-run ends the
+command where it went, and one that stays connected but never ends it is cut
+off at Home Assistant's cap of 15 s, because one app going quiet must not
+leave a command that never ends.
 
 ## Building
 
