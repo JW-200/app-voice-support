@@ -731,6 +731,71 @@ def test_a_run_that_starts_at_speech_is_still_endpointed(monkeypatch):
     assert events[0]["timestamp"] == 200
 
 
+async def _until_the_command_ends(verifier, start, command_ms=2000):
+    """The events up to stt-vad-end, with the satellite still streaming: a
+    run that only ends because the audio did would time out here."""
+    server = TestServer(build_app(verifier, "Voice", "0.1.0"))
+    await server.start_server()
+    try:
+        async with ClientSession() as session:
+            async with session.ws_connect(server.make_url("/run")) as websocket:
+                await websocket.send_json(start.to_json())
+                await websocket.send_bytes(pcm(command_ms))
+                events = []
+                async with asyncio.timeout(2):
+                    while not events or events[-1]["type"] != "stt-vad-end":
+                        events.append(await websocket.receive_json())
+                await websocket.send_json({"type": "audio-end"})
+                return events
+    finally:
+        await server.close()
+
+
+@pytest.mark.parametrize("phrase", ["okay nabu", "hey jarvis"])
+def test_a_named_wake_word_without_its_audio_is_not_verified(monkeypatch, phrase):
+    """Home Assistant names the satellite's wake word on a follow-up, a
+    button press or a satellite that sends no wake word audio. There is no
+    wake word to verify: the command is endpointed from the first byte, and
+    not only once the satellite stops streaming (issue #11)."""
+    hears(monkeypatch, [1.0] * 30 + [0.0])
+    verifier = FakeVerifier([])
+
+    events = run(
+        _until_the_command_ends(
+            verifier,
+            RunStart(
+                satellite_id="satellite1",
+                wake_word_phrase=phrase,
+                wake_word_audio_ms=0,
+                silence_seconds=0.7,
+            ),
+        )
+    )
+
+    assert [event["type"] for event in events] == ["stt-vad-start", "stt-vad-end"]
+    assert events[0]["timestamp"] == 200
+    assert events[1]["timestamp"] == 1300
+    assert not verifier.seen
+
+
+def test_a_named_wake_word_without_its_audio_is_not_logged_as_unverified(caplog):
+    """Nothing was being verified, so a run that ends early has no verdict
+    it was waiting for."""
+    caplog.set_level("INFO")
+    verifier = FakeVerifier([])
+
+    events = run(
+        _run(
+            verifier,
+            start=RunStart(wake_word_phrase="okay nabu", wake_word_audio_ms=0),
+        )
+    )
+
+    assert events == []
+    assert not verifier.seen
+    assert "before verdict" not in caplog.text
+
+
 # ----------------------------------------------------------------------
 
 

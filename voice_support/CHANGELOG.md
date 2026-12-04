@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- A command that does not start with a spoken wake word ends when you stop
+  speaking again, instead of after Home Assistant's 15 s deadline. This
+  covers follow-up questions, `assist_satellite.ask_question` and
+  `start_conversation`, a Voice PE woken by its button, and satellites that
+  send no wake word audio, such as the ESP32-S3-BOX-3 and the Satellite1.
+  Home Assistant names the satellite's wake word on these runs even though
+  there is none in the audio. The app tried to verify it, waited for the
+  whole run to do so, and only then looked for the end of the command.
+
 ## 0.2.2
 
 - Wake words are verified in well under half the time on slower machines, so

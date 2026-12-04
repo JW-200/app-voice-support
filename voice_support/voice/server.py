@@ -154,6 +154,19 @@ class _Audio:
         return b""
 
 
+def _has_wake_word(start: RunStart) -> bool:
+    """Whether the run's audio holds a wake word to verify.
+
+    Home Assistant names the satellite's wake word on runs that did not
+    start with one -- a button press, a follow-up question, a satellite that
+    streams only from the end of the wake word -- and says so by sending no
+    wake word audio. Verifying those meant waiting for the whole run before
+    the command's end could be looked for, and Home Assistant, waiting on
+    the app for that, sat out its 15 s deadline instead.
+    """
+    return (start.wake_word_phrase is not None) and (start.wake_word_audio_ms > 0)
+
+
 async def _run(request: web.Request) -> web.WebSocketResponse:
     """One interaction, from the satellite's first audio to its last.
 
@@ -207,7 +220,7 @@ class _Run:
             _LOGGER.warning("Ignoring a second run-start")
             return
         self.start = start
-        if start.wake_word_phrase is not None:
+        if _has_wake_word(start):
             self._verifying_since = time.monotonic()
         self._started.set()
 
@@ -282,7 +295,7 @@ class _Run:
     async def _wake_word(self, start: RunStart) -> bool:
         """Judge the detection. False when it was refused and the run ends."""
         phrase = start.wake_word_phrase
-        if phrase is None:
+        if (phrase is None) or (not _has_wake_word(start)):
             # A button press, or a satellite that starts at speech-to-text.
             return True
 
