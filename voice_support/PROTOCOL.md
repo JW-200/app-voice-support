@@ -73,9 +73,17 @@ wedges then takes nothing else with it.
 }
 ```
 
-The wake word fields are absent when there is no wake word stage — a button
-press, or a satellite that starts at speech-to-text — and the app then only
-endpoints. `silence_seconds` is the user's VAD sensitivity, already resolved
+`wake_word_phrase` names a wake word only when Home Assistant wants it
+verified: the satellite sent wake word audio, and the app offered the phrase
+in `/info`. Otherwise it is `null`, and the app only endpoints. That covers a
+button press, a follow-up question, and a satellite that sends no wake word
+audio. `wake_word_audio_ms` is where the detection ended in the audio, `0`
+when there is no wake word audio. It is sent with a wake word Home Assistant
+does not ask to have verified too, because it is still where the command
+starts. Home Assistant 2026.12 names the satellite's wake word even with no
+wake word audio; the app treats a phrase with `wake_word_audio_ms: 0` as no
+wake word, because verifying it would mean waiting for the whole run.
+`silence_seconds` is the user's VAD sensitivity, already resolved
 to seconds by Home Assistant; `null` means do not endpoint at all, which is
 what a run with voice activity detection switched off looks like.
 
@@ -167,16 +175,21 @@ it has stopped having opinions, so the connection always closes cleanly.
 ## Who ends the stream
 
 The app is authoritative on endpointing while it is connected. Home Assistant
-keeps its own segmenter constructed but idle, and the first end from any
-source wins — the app, a speech-to-text engine that cuts off early, or the
-input stream running out.
+does not run its own segmenter beside a run that listens, and the first end
+from any source wins: the app, a speech-to-text engine that cuts off early,
+the input stream running out, or Home Assistant's cap of 15 s on the command.
 
 Every event has a deadline, and every deadline fails open. No wake word
 verdict in time and the detection stands as the satellite reported it; no
-`stt-vad-start` and the satellite's own `wake_word_audio_ms` is the boundary;
-no `stt-vad-end` and Home Assistant's segmenter takes over. The app is in the
-path of every run now, not only of detections, so one wedged app must not be
-able to end every interaction. Wrongly accepting costs one unwanted command;
+`stt-vad-start` and the satellite's own `wake_word_audio_ms` is the boundary.
+No `stt-vad-end`, and the command ends where the app went away: it closed the
+connection, sent `error`, or stopped taking audio. An app that stays
+connected and says nothing holds the command to the 15 s cap, so an app that
+endpoints has to answer every run it was asked to endpoint. An app Home
+Assistant cannot reach gets no run, and Home Assistant's own segmenter finds
+the end of the command as it does without the app. The app is in the path of
+every run now, not only of detections, so one wedged app must not be able to
+end every interaction. Wrongly accepting costs one unwanted command;
 wrongly refusing costs an assistant that stops answering its name.
 
 ## Timestamps refer to the audio Home Assistant sent
