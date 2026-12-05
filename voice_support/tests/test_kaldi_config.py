@@ -16,6 +16,13 @@ from voice.kaldi.config import ConfigError, DecoderConfig  # noqa: E402
 WAKE_YAML = Path(__file__).parent.parent / "wake.yaml"
 
 
+def test_cortana_is_offered_with_both_spoken_forms():
+    wake = yaml.safe_load(WAKE_YAML.read_text(encoding="utf-8"))["wake_words"]["cortana"]
+    assert wake["phrases"] == ["cortana", "hey cortana"]
+    assert "hey cortana" in wake["names"]
+    assert wake["pronunciations"]["cortana"]
+
+
 def test_the_confusable_graph_has_a_cap_of_its_own():
     decoder = DecoderConfig()
     assert decoder.confusable_max_active == 1500

@@ -132,6 +132,17 @@ defaults:
   theta_competitor: 0.10
 
 wake_words:
+  cortana:
+    model: en_US-rhasspy
+    description: Cortana
+    names:
+      - hey cortana
+    phrases:
+      - cortana
+      - hey cortana
+    pronunciations:
+      cortana: k ɔ ɹ t ˈɑ n ə
+
   # The key is the canonical id, reported back in the `detection` message.
   okay_nabu:
     model: en_US-rhasspy
