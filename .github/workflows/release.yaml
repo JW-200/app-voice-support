@@ -18,10 +18,6 @@ on:
 permissions:
   contents: read
 
-env:
-  # Image names must be lowercase, and the owner is OHF-Voice.
-  IMAGE: ghcr.io/ohf-voice/app-voice-support-standalone
-
 jobs:
   standalone:
     name: Standalone image
@@ -35,9 +31,12 @@ jobs:
 
       - name: Work out the tag
         id: tag
+        env:
+          REPOSITORY_OWNER: ${{ github.repository_owner }}
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.event.release.tag_name }}
         run: |
-          TAG="${{ github.event.inputs.tag || github.event.release.tag_name }}"
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${REPOSITORY_OWNER,,}/app-voice-support-standalone" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@29109295f81e9208d7d86ff1c6c12d2833863392 # v3.6.0
@@ -62,6 +61,6 @@ jobs:
             BUILD_FROM=debian:trixie
           push: true
           tags: |
-            ${{ env.IMAGE }}:${{ steps.tag.outputs.version }}
-            ${{ env.IMAGE }}:latest
+            ${{ steps.tag.outputs.image }}:${{ steps.tag.outputs.version }}
+            ${{ steps.tag.outputs.image }}:latest
           provenance: false
