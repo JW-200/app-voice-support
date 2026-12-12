@@ -22,9 +22,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .protocol import WakeWordInfo, normalize_wake_word
+from .protocol import WakeWordInfo, named_wake_word
 
 _LOGGER = logging.getLogger(__name__)
+
+UNKNOWN_WAKE_WORD = "unknown_wake_word"
+"""Why a wake word was accepted unchecked: this app has no verifier for it."""
 
 
 @dataclass(frozen=True)
@@ -82,8 +85,14 @@ class Verifier(ABC):
         Home Assistant names it by the phrase said; the configuration names
         it by an id. Both spellings resolve to the same wake word.
         """
-        wanted = normalize_wake_word(wake_word)
-        return any(normalize_wake_word(w.id) == wanted for w in self.wake_words)
+        return self.wake_word_id(wake_word) is not None
+
+    def wake_word_id(self, phrase: str) -> str | None:
+        """The id of the wake word a phrase names, None when it names none
+        this verifier has a model for. The phrase may have more text around
+        the wake word (``protocol.wake_word_matches``), as a satellite's
+        "Internal - MWW - Okay Nabu" does."""
+        return named_wake_word(phrase, [w.id for w in self.wake_words])
 
     async def start(self) -> None:
         """Load whatever has to be resident. Raises to refuse to run."""
@@ -109,6 +118,11 @@ class Verifier(ABC):
         """Parakeet's CTC head (``ctc_wake.CtcWake``), once it is loaded: a
         second opinion and a better boundary, for a verifier that uses
         them."""
+
+    def describe(self) -> dict[str, Any]:
+        """What this verifier is and how it is set up right now, kept with
+        each recording in debug mode (``wake_debug.py``)."""
+        return {"name": type(self).__name__}
 
 
 class NoVerifier(Verifier):

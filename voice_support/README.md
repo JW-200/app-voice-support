@@ -12,8 +12,9 @@ This app is the other half of that trade. Home Assistant streams it a whole
 interaction's audio, and it answers three questions: was that really the wake
 word, where does the command begin, and where does it end.
 
-It has no interface and nothing to configure. Install it, and Home Assistant
-finds it.
+There is nothing to configure. Install it, and Home Assistant finds it. Its one
+page is for debugging wake words: keeping what satellites heard, tagging it,
+and downloading it (below).
 
 ## What it needs from Home Assistant
 
@@ -204,7 +205,8 @@ Cortex-A55), from the run's first audio to the verdict, over 81 recorded wake
 word windows with the 0.3 s after the detection arriving in real time: a
 median 0.79 s, 0.86 s for the slowest tenth, 1.03 s at most. The same windows
 took 1.32 s, 2.09 s and 3.16 s before the changes below, and 18 of the 81
-took longer than 1.8 s.
+took longer than 1.8 s. Those figures are with the confusable search capped,
+as it was from 0.2.2 to 0.3.0; it is uncapped again now (below).
 
 - **The Kaldi decode** is about 0.26 s of that on the Green (0.44 s at most).
   One process, shared by every wake word, runs the neural net once (about
@@ -212,11 +214,16 @@ took longer than 1.8 s.
   only the best path rather than a lattice (Kaldi's `FasterDecoder`). In two
   processes with lattices it took 0.57 s, and in one 0.82 s; costs and
   alignments came out the same. The decoders take 90 MB resident.
-- **The searches are narrowed**: the confusable search is capped at 1500
-  active states (`decoder.confusable_max_active`) instead of none, 17% off;
-  the other three have a beam of 8 instead of 10 (`decoder.beam`), another
-  9%. The confusable search keeps a beam of 10 (`decoder.confusable_beam`):
-  at 8 it accepted 106 of 787 near misses, against 96.
+- **The searches are narrowed**, except the confusable one: the other three
+  have a beam of 8 instead of 10 (`decoder.beam`), 9% off. The confusable
+  search keeps a beam of 10 (`decoder.confusable_beam`): at 8 it accepted
+  106 of 787 near misses, against 96. It is not capped
+  (`decoder.confusable_max_active: 0`). A cap of 1500 took 17% off the
+  decode, but let near misses through: 35 of the 787 against 31, and 176
+  of 3,997 TTS near misses against 151 ("okay nebula" 19 of 500 against 3).
+  On the Green, over 300 wake word and near-miss windows in three rounds,
+  the decode without the cap took a median 23% longer (290-370 ms against
+  250-300 ms) and 90-150 ms more for the slowest tenth (450-590 ms).
 - **Parakeet's encoder**, about 0.34 s a slice on the Green, runs beside the
   decode rather than after it, for the second opinion's window and for
   placement's. Placement reads from 1.5 s before the detection, so it needs
@@ -240,6 +247,68 @@ decoder for two satellites (the Green's four cores are already busy).
 
 On a desktop x86 the decode is about 20 ms, and an accepted wake word waits
 mostly for the 0.3 s past the detection that placement reads.
+
+## Debugging wake words
+
+Debug mode keeps every wake word the app is asked to verify, so that someone
+can listen to what was accepted and refused, say which really were the wake
+word, and hand the lot to whoever is tuning the verifier. It is
+`voice/wake_debug.py`, behind the app's page.
+
+- **Turning it on.** The switch on the page (**Voice Support** in the sidebar,
+  through ingress). It is kept in `/data/wake_debug/settings.json`, so it
+  survives restarts and updates.
+- **What is kept.** Every run whose `run-start` names a wake word the app
+  verifies, whatever became of it: accepted, refused, told another satellite
+  answered, or ended before it was decided. The run's audio from up to 5 s
+  before the detection to 1 s after it, as much of that as arrives within 3 s,
+  as a WAV; beside it, a JSON of what the app made of it: the verdict with
+  Kaldi's scores, the second opinion and Parakeet's placement, the boundary
+  sent to Home Assistant, how long the answer took, the clarity, and every
+  satellite that heard the same wake word. Both are written after the run has
+  its answer, in the background, so no run waits on the disk.
+- **How many.** The newest 500. Past that, the oldest untagged recording makes
+  room, and the oldest tagged one only when all are tagged.
+- **One wake word, several satellites.** Runs the arbiter compared share an
+  `utterance` id, and the page shows them as one row: the run that decided
+  it (the one that answered; else the clearest the verifier judged), with the
+  others nested inside. A run told `answered_elsewhere` is shown as
+  _Answered elsewhere_, not _Rejected_, with who answered and what its own
+  verifier made of it: Home Assistant was told it was rejected, but the wake
+  word was answered. `refused_elsewhere` stays _Rejected_, since nobody
+  answered. The counts and the filters are of wake words, by the deciding
+  run; a satellite filter keeps a wake word any satellite of it heard.
+- **Tags.** `wake_word` or `not_wake_word`, kept in the recording's JSON.
+  Tagging a wake word's row tags every satellite's recording of it, since
+  they all heard the same thing; a nested row tags its own, for audio that
+  did not carry the wake word as far. The page holds each tag against the
+  verdict: a refused wake word tagged as real was _missed_, an accepted one
+  tagged as not is a _false wake_. A run another satellite answered before
+  it was decoded, or one accepted because verifying failed, has no verdict
+  to hold a tag against.
+- **The archive.** `GET /api/wake_debug/archive.zip`, or `?tagged=1` for the
+  tagged ones, is a zip streamed as it is written, with no copy on disk:
+  `audio/<id>.wav`, `metadata.json` (the app's version, verifier settings and
+  wake words, and every recording's record), `wake.yaml`, and a README that
+  says what each field means. Home Assistant's own pipeline is not in it: what
+  the app is told about a run is the `run-start`, and that, with what the app
+  did, is what is kept.
+- **Loudness.** Satellites send what their microphones heard: in 31 calls
+  recorded on a Voice PE, the wake word's loudest stretch was at a median of
+  -36 dBFS and as low as -44. Each recording keeps its level
+  (`audio.level_db`, measured as clarity is), and the page plays it with
+  that brought to -20 dBFS, at most 36 dB louder or 12 dB quieter, through a
+  limiter at -3 dBFS. **Even out loudness** switches it off. The WAVs and the
+  archive keep the satellite's own level.
+- **Backups.** `wake_debug/recordings` is in `backup_exclude`: up to 500
+  recordings of the household are not something to copy into every backup.
+  The switch is backed up.
+
+The page is built from `frontend/` with the ESPHome Device Builder's stack and
+look (Lit, Home Assistant's Web Awesome, rspack), served on the ingress port
+(8099) to the Supervisor's ingress proxy and nothing else. It speaks the
+Device Builder's websocket shape over `/ws`, and serves each recording's WAV
+and the archive over HTTP beside it (`voice/ui/server.py`).
 
 ## Failing open
 
@@ -287,6 +356,25 @@ and add it in Home Assistant from **Settings → Devices & services → Add
 integration → Voice**, which asks for a host and port when there is no
 Supervisor to install an app from. Without `local/` staged it will start and
 report no wake words, which is enough to exercise everything but the decode.
+
+The page is off unless asked for. Build it once, and serve it beside the app;
+recordings go in `--data-dir`, which is `/data` when there is one and `var/`
+otherwise:
+
+```bash
+cd frontend && corepack pnpm install && corepack pnpm build && cd ..
+python3 -m voice --port 10900 --ui-port 8099 --data-dir var
+```
+
+or, while working on the page, run its dev server too (it proxies `/ws` and
+`/api` to 8099):
+
+```bash
+cd frontend && corepack pnpm dev    # http://localhost:5173
+```
+
+The standalone image serves the page the same way: pass `--ui-port`, publish
+the port, and mount a volume at `/data` to keep what it records.
 
 For a development tree, `local/wake-kaldi-tools` and `local/wake-kaldi-models`
 can be symlinks into a wyoming-wake-kaldi checkout rather than copies.

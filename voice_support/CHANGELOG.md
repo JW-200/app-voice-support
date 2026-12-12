@@ -1,7 +1,73 @@
 # Changelog
 
-## Unreleased
+## 0.3.1
 
+- Fewer near misses are accepted as "Okay Nabu". The search for the rivals a
+  wake word is checked against ("okay naruto", "okay nebula", ...) is no
+  longer cut short at 1500 active states, which since 0.2.2 could drop a
+  rival before it won. Of 787 made-up near misses that the wake word
+  detector fires on, 31 are accepted instead of 35, and of 3,997 near misses
+  checked whether the detector fires or not, 151 instead of 176 ("okay
+  nebula" 3 times in 500 instead of 19). Real wake words recorded on two
+  Voice PEs are accepted 88.2% of the time instead of 88.5%; all 10 of the
+  extra refusals were with a TV playing. The check takes a little longer:
+  on a Home Assistant Green, the Kaldi decode went from a median of about
+  260 ms to about 320 ms, and from about 350 ms to about 470 ms for the
+  slowest tenth, well inside the Voice PE's 2 s.
+- A wake word let through without being checked now says so. When Home
+  Assistant names a wake word the app has no verifier for, the log says
+  `accepted without a check (unknown_wake_word)`, and with **Keep wake word
+  audio** on, the Voice Support page keeps it as let through unchecked. A run
+  that names a wake word but brings no wake word audio (a button press, a
+  follow-up, a satellite that sends none) logs
+  `not checked (no wake word audio)`. Both used to be accepted without a trace,
+  so a false wake that came through either way could not be told from one the
+  verifier accepted.
+- A satellite that names its wake words with more than the phrase, such as the
+  Linux Voice Assistant's `Internal - MWW - Okay Nabu`, now has them verified.
+  A name names a wake word when the wake word's words are in it, whole and in
+  order, so `okaynabu` or `nokay nabu` still do not. Satellites that name one
+  wake word differently are still one utterance to arbitrate, so the nearest
+  answers, and the Voice Support page files them under one wake word. Home
+  Assistant has to match names the same way before it asks the app about them.
+
+## 0.3.0
+
+- A page in the sidebar, **Voice Support**, for finding out why a wake word
+  was refused or let through. With **Keep wake word audio** on, every wake
+  word a satellite asks the app to verify is kept, accepted or refused: its
+  audio, from up to 5 s before the detection to 1 s after, and what the app
+  made of it. Play each one, see where the satellite, Kaldi and Parakeet put
+  the wake word on its waveform, and tag whether it was really there; the page
+  marks the ones the app got wrong. A wake word several satellites heard is
+  one entry, tagged once, with the satellites that let another answer shown
+  as answered elsewhere rather than rejected. Quiet recordings play louder,
+  so every one is about as loud. **Download** makes a zip of the audio, the
+  tags and the app's details for each, to attach to an issue. The newest 500
+  are kept, and none of them are put in Home Assistant's backups. The
+  page shows the app's version in its top right corner.
+- The container no longer phones home to Microsoft's telemetry endpoint
+  (mobile.events.data.microsoft.com) every few minutes: onnxruntime, the
+  model runtime the app uses for its second opinion, has sent telemetry
+  there by default on Linux since 1.29, and the app now turns it off
+  before the library loads, so no such calls are made at all.
+- A wake word whose decoder fails to start is no longer offered to Home
+  Assistant. Before, it was still offered, and every wake word for it was
+  accepted without being checked. The log says which one is missing.
+- The app starts again on x86 CPUs older than x86-64-v2, such as a Proxmox VM
+  with CPU type `kvm64`. numpy 2.4 needs SSE4.2 and POPCNT, so the app
+  stopped at startup with this error; it now stays on numpy 2.3:
+
+  ```txt
+  NumPy was built with baseline optimizations: (X86_V2) but your machine doesn't support: (X86_V2)
+  ```
+
+  That can't last, so on such a CPU the log now warns that a future version
+  will need x86-64-v2. In a virtual machine, changing the CPU type to `host`
+  is enough.
+
+- The app gives its real version, instead of 0.1.0 for every release: in
+  the log, `/info`, mDNS, and the details a wake word download includes.
 - A command that does not start with a spoken wake word ends when you stop
   speaking again, instead of after Home Assistant's 15 s deadline. This
   covers follow-up questions, `assist_satellite.ask_question` and

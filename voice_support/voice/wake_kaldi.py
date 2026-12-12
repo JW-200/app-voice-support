@@ -44,11 +44,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import shutil
 import tempfile
 import wave
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from .kaldi import (
     ResidentDecoder,
@@ -75,6 +76,7 @@ from .verify import (
     SPLIT_KALDI,
     SPLIT_NONE,
     SPLIT_PLACED,
+    UNKNOWN_WAKE_WORD,
     MoreAudio,
     Verdict,
     Verifier,
@@ -150,6 +152,7 @@ class KaldiVerifier(Verifier):
         return [
             WakeWordInfo(id=wake_id, phrase=wake.phrase_text)
             for wake_id, wake in self.config.wake_words.items()
+            if wake_id in self._decodes
         ]
 
     async def start(self) -> None:
@@ -187,6 +190,18 @@ class KaldiVerifier(Verifier):
                     self._shared.append(pool)
                     shared.update(dict.fromkeys(dirs, pool))
 
+        # Released images can omit the command-line decoder tools. In that
+        # case a phrase whose resident decoder failed cannot be verified.
+        subprocess_available = all(
+            shutil.which(program, path=tools.extended_env["PATH"]) is not None
+            for program in (
+                "online2-wav-nnet3-latgen-faster",
+                "lattice-1best",
+                "lattice-align-words",
+                "lattice-best-path",
+                "nbest-to-ctm",
+            )
+        )
         for wake_id, wake_word in self.config.wake_words.items():
             model = models[wake_word.model]
             graph_dir = graph_dirs[wake_id]
@@ -202,6 +217,9 @@ class KaldiVerifier(Verifier):
                 )
                 if pool is not None:
                     self._pools.append(pool)
+            if pool is None and not subprocess_available:
+                _LOGGER.warning("No available Kaldi decoder for %s", wake_id)
+                continue
             self._decodes[wake_id] = KaldiDecode(
                 wake_word, model, graph_dir, tools, pool, self.config.decoder
             )
@@ -218,11 +236,10 @@ class KaldiVerifier(Verifier):
     async def verify(
         self, request: VerifyRequest, pcm: bytes, final: bool
     ) -> Verdict | MoreAudio:
-        assert self._decodes, "start() first"
         wake = self.config.resolve(request.wake_word_phrase)
-        if wake is None:
+        if wake is None or wake.id not in self._decodes:
             # Home Assistant asked about a wake word /info never offered.
-            return Verdict(accepted=True, reason="unknown_wake_word")
+            return Verdict(accepted=True, reason=UNKNOWN_WAKE_WORD)
 
         start, end = self._window(request, len(pcm))
         tail = ms_to_bytes(TAIL_MS)
@@ -386,6 +403,15 @@ class KaldiVerifier(Verifier):
 
     def attach_ctc(self, ctc: CtcWake) -> None:
         self.ctc = ctc
+
+    def describe(self) -> dict[str, Any]:
+        return {
+            "name": "kaldi",
+            "split": self.split,
+            # Parakeet arrives a while after startup, once downloaded.
+            "second_opinion": self.ctc is not None,
+            "max_window_seconds": self.config.max_window_seconds,
+        }
 
     async def _decode(self, wake_id: str, window: bytes) -> VerifyResult:
         # A verifier asked to wait for more audio is asked again with all of
