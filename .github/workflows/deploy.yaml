@@ -6,6 +6,7 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
   release:
     types:
       - published
@@ -42,8 +43,58 @@ jobs:
       - ha-version
     permissions:
       contents: read
-      id-token: write
       packages: write
-    uses: home-assistant/workflows/.github/workflows/app-deploy.yaml@3a578de48c7fd11f6a366bcb9fe8b52d7de3930d
-    with:
-      notify: false
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+
+      - name: Set image tags
+        id: image
+        env:
+          REPOSITORY_OWNER: ${{ github.repository_owner }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          image="ghcr.io/${REPOSITORY_OWNER,,}/app-voice-support"
+          if [[ "$EVENT_NAME" == release ]]; then
+            version="${RELEASE_TAG#v}"
+            second_tag="stable"
+          else
+            version="dev"
+            second_tag="${COMMIT_SHA:0:7}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          {
+            echo 'tags<<EOF'
+            echo "$image:$version"
+            echo "$image:$second_tag"
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@29109295f81e9208d7d86ff1c6c12d2833863392 # v3.6.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3.4.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push app image
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: voice_support
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            BUILD_VERSION=${{ steps.image.outputs.version }}
+          push: true
+          tags: ${{ steps.image.outputs.tags }}
+          provenance: false
